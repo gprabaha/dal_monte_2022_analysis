@@ -201,28 +201,41 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
 - **A** (`A_pc_trajectories`) is one minimal 3D panel per region, the top-3 PC
   trajectories in the shared concatenated basis. Every region is drawn from the
   **same** camera angle (`shared_view_angle` maximises the summed per-region
-  separation score, rather than optimising each region's view independently).
-  Axes are unit-length indicators through the origin rather than a boxed
-  3D frame (each PC is independently rescaled to its own ±1 range per region,
-  so "axis length 1" means "the full range that PC traverses in that region" —
-  absolute scale is therefore not comparable across regions). Each condition's
-  time-averaged centroid is marked with a diamond and joined to the origin by a
-  dotted line, which is what makes the *offset* between conditions legible.
+  separation score times an axis-visibility term, rather than optimising each
+  region's view independently, or ignoring whether the three axes themselves
+  stay legible — `_axis_orthogonality_score` rewards a camera where the
+  projected PC1/PC2/PC3 directions stay close to evenly spread, isometric-style,
+  with none collapsing edge-on to the camera). Each PC is independently
+  rescaled into a `[0, 1]` range per region, and the axes are drawn as the
+  three edges of that unit cuboid emanating from whichever corner projects
+  furthest to the bottom-left — a small coordinate tripod, not a frame through
+  the data — so absolute scale is not comparable across regions. Each
+  condition's time-averaged centroid is marked with a diamond and joined to the
+  mapped *origin* (not the cuboid corner) by a dotted line, which is what makes
+  the origin's location, and the offset between conditions, legible without
+  drawing the origin itself.
 - **B** (`B_pc_separation_boxplots`) quantifies what A shows by eye: box plots
-  of the per-bin 3D (PC1-3) Euclidean distance between each pair of conditions,
-  one box per pair per region (distribution over the ~100 time bins in the
-  window). Brackets mark FDR-corrected pairwise contrasts between the three
-  distance distributions within a region (paired Wilcoxon, matched by time bin
-  — `B_pc_separation_boxplots_stats.csv`).
+  of the per-bin absolute difference between each pair of conditions, shown
+  **separately for PC1, PC2 and PC3** (not aggregated into one 3D distance) —
+  the point being to show *which* component carries which separation. PC1
+  typically separates both face conditions from object; PC2 typically
+  separates the two face conditions from each other. Brackets mark
+  FDR-corrected pairwise contrasts between the three distance distributions
+  within a region x PC group (paired Wilcoxon, matched by time bin — pooled
+  across all `4 regions x 3 PCs x 3 pairs = 36` tests in one family,
+  `B_pc_separation_boxplots_stats.csv`).
 - **C** (`C_pc_comovement_overlap`) is the deviation-correlation ("do the
-  conditions move together, once their centroids are removed?") measure. Two
-  worked examples (one region, two condition pairs) each show the PC1
-  deviation-from-centroid traces (top row) and the dot product summed across
-  **every** retained PC (bottom row, shaded by sign); a third, equal-width
-  column summarises the same per-bin dot product as box plots across all
-  regions and pairs, with an asterisk where the circular-shift null is
-  exceeded (FDR-corrected across all 12 region x pair tests —
-  `C_pc_comovement_shift_test.csv`).
+  conditions move together, once their centroids are removed?") measure, drawn
+  entirely in solid lines. Two worked examples (one region, two condition
+  pairs) each show the PC1 deviation-from-centroid traces (top row) and the
+  dot product summed across **every** retained PC (bottom row, shaded by
+  sign); a third, equal-width column summarises the same per-bin dot product
+  as box plots across all regions and pairs. A diamond marks each box's mean:
+  solid when the circular-shift null is exceeded (FDR-corrected across all 12
+  region x pair tests — `C_pc_comovement_shift_test.csv`), hollow otherwise.
+  Brackets mark FDR-corrected pairwise contrasts between the three pairs'
+  comovement **means** within each region (paired Wilcoxon, matched by time
+  bin — `C_pc_comovement_pairwise_stats.csv`).
 
 ## Source modules
 
