@@ -188,12 +188,49 @@ Each notebook takes about 1–2 minutes. Figures (editable PDF + PNG) and tables
 are written to
 `analysis_output_root/ephys/psth/fixation_population_pc_subspace/{all,pair_selective}_units/`.
 
+## Manuscript panels
+
+From the repository root, run
+`conda run -n gaze_processing python notebooks/population_pc_subspaces/export_paper.py`.
+It caches `populations`, the per-region full-rank fits and the shared retained
+dimension to `pc_subspace_cache.pkl` next to the figures (all_units scope) on
+first run and reuses that cache on every later run; delete it to force a
+recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
+`figures/paper` under the all-units output directory.
+
+- **A** (`A_pc_trajectories`) is one minimal 3D panel per region, the top-3 PC
+  trajectories in the shared concatenated basis. Every region is drawn from the
+  **same** camera angle (`shared_view_angle` maximises the summed per-region
+  separation score, rather than optimising each region's view independently).
+  Axes are unit-length indicators through the origin rather than a boxed
+  3D frame (each PC is independently rescaled to its own ±1 range per region,
+  so "axis length 1" means "the full range that PC traverses in that region" —
+  absolute scale is therefore not comparable across regions). Each condition's
+  time-averaged centroid is marked with a diamond and joined to the origin by a
+  dotted line, which is what makes the *offset* between conditions legible.
+- **B** (`B_pc_separation_boxplots`) quantifies what A shows by eye: box plots
+  of the per-bin 3D (PC1-3) Euclidean distance between each pair of conditions,
+  one box per pair per region (distribution over the ~100 time bins in the
+  window). Brackets mark FDR-corrected pairwise contrasts between the three
+  distance distributions within a region (paired Wilcoxon, matched by time bin
+  — `B_pc_separation_boxplots_stats.csv`).
+- **C** (`C_pc_comovement_overlap`) is the deviation-correlation ("do the
+  conditions move together, once their centroids are removed?") measure. Two
+  worked examples (one region, two condition pairs) each show the PC1
+  deviation-from-centroid traces (top row) and the dot product summed across
+  **every** retained PC (bottom row, shaded by sign); a third, equal-width
+  column summarises the same per-bin dot product as box plots across all
+  regions and pairs, with an asterisk where the circular-shift null is
+  exceeded (FDR-corrected across all 12 region x pair tests —
+  `C_pc_comovement_shift_test.csv`).
+
 ## Source modules
 
 | Module | Contents |
 |---|---|
 | `ephys/analysis/fixation_population_pc_subspace.py` | Tensor assembly (with SEMs), full-rank PCA, verification suite, ANOVA marginalisation, alignment / principal-angle / trajectory metrics, the offset–dynamics split, the SEM noise model, nulls and resampling. |
-| `ephys/plotting/fixation_population_pc_subspace.py` | All figures, including the per-region 3D viewing-angle search. |
+| `ephys/plotting/fixation_population_pc_subspace.py` | Exploratory/notebook figures, including the per-region 3D viewing-angle search. |
+| `ephys/plotting/population_pc_subspace_paper.py` | The three manuscript panels above. |
 | `ephys/plotting/thesis_common.py` | Shared style, region/condition palette and labels. |
 | `ephys/modeling/fixation_mrnn_bridge.py` | Reused to load and reshape the combined export, which keeps this analysis on the mRNN's unit set. |
 

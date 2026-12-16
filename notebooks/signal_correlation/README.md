@@ -67,3 +67,39 @@ the per-session outputs from `../pair_spike_coordination/`.
 2. Cross-region pairs are far fewer and noisier; treat those panels as weak.
 3. The reliability estimate is negative for most units because the timelines are
    smoothed. Diagnostic only.
+
+## Manuscript panels
+
+From the repository root, run
+`conda run -n gaze_processing python notebooks/signal_correlation/export_paper.py`.
+It caches the (expensive, ~7 minute) pairwise crosscorrelations to
+`pair_correlations_cache.pkl` next to the figures on first run and reuses that
+cache on every later run; delete it to force a recompute. The PDF and 400 dpi
+PNG files, plus the CSVs below, go in `figures/paper` under the signal
+correlation output directory.
+
+- **A** (`A_signal_schematic`) is a minimalist schematic, not a data figure.
+  Neuron 1 and neuron 2 each get their own tick-free axis; neuron 2's whole
+  axes box is shifted left of neuron 1's by a fixed fraction of the figure
+  (visually encoding the `TAU_MS` lag) and the two are linked by dotted guides
+  and an arrow labelled τ. Two centre sub-columns, "Int face" and "Non-int
+  face" under a shared "Neural pair crosscorrelations" heading, each stack two
+  example crosscorrelation traces (from `EXAMPLES`), a three-dot vertical
+  ellipsis, and one more representative trace standing in for the rest of the
+  region's pairs.
+- **B** (`B_signal_boxplots`) is one box per region x condition (no fliers):
+  the within-pair, null-corrected mean correlation over ±250 ms
+  (`WINDOW_METRIC`, the window mean, not zero lag — see the module docstring
+  for why). The mean marker is a filled black diamond where that distribution
+  is significantly different from zero (paired Wilcoxon vs 0, FDR-corrected
+  across all 12 region x condition cells; written to
+  `B_signal_boxplots_zero_stats.csv`, alongside the same test on the zero-lag
+  metric for comparison) and a hollow white diamond otherwise. Horizontal
+  brackets with asterisks mark FDR-corrected between-condition contrasts
+  (`B_signal_boxplots_stats.csv`).
+- **C** (`C_signal_traces`) is the four regions' lag-resolved null-corrected
+  correlation, one panel per region with linked y-axes and its own "Lag (ms)"
+  label. A row of small square markers below the traces flags lags where the
+  three conditions differ (Friedman test per lag bin, needs >= 10 pairs with
+  non-identical values, FDR-pooled across all region x bin tests —
+  `C_signal_traces_bin_stats.csv`).
