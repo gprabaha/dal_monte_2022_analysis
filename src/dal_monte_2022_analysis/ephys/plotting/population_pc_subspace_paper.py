@@ -22,10 +22,12 @@ from __future__ import annotations
 from itertools import combinations, product
 from typing import Mapping, Sequence
 
+import matplotlib.patheffects as patheffects
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
+from matplotlib.transforms import IdentityTransform
 from scipy.stats import wilcoxon
 
 from dal_monte_2022_analysis.core.stats.correction import apply_adjusted_pvalues
@@ -82,6 +84,42 @@ def _condition_style(condition: str) -> dict:
 def _pair_display(label: str) -> str:
     first, second = str(label).split("__vs__")
     return f"{CONDITION_SHORT_LABELS.get(first, first)} vs {CONDITION_SHORT_LABELS.get(second, second)}"
+
+
+def _colored_title(ax, segments: Sequence[tuple[str, str]], *, fontsize: float, pad_pt: float = 4.0) -> None:
+    """Center a title above ``ax`` built from differently-colored text segments.
+
+    Plain ``ax.set_title`` cannot color individual words, and the point here
+    is to let each condition name carry its own trace color so the title
+    doubles as a legend. Each segment's on-screen width is measured via the
+    renderer (matplotlib's "rainbow text" trick), in display (pixel) units
+    at whatever DPI the screen renderer happens to use — which is not the
+    DPI the figure is actually saved at. Converting that measurement to a
+    pixel *position* (e.g. via an identity transform) would therefore end up
+    in the wrong place once ``savefig`` re-renders at its own DPI; dividing
+    by the axes' own (same-renderer) pixel size first gives a DPI-invariant
+    *fraction*, so placing the text with ``ax.transAxes`` keeps it correct
+    regardless of the save DPI.
+    """
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    bbox = ax.get_window_extent()
+    y_axes = 1.0 + (pad_pt * fig.dpi / 72.0) / bbox.height
+
+    widths = []
+    for text_str, _color in segments:
+        probe = ax.text(0, 0, text_str, fontsize=fontsize, transform=IdentityTransform())
+        probe.draw(renderer)
+        widths.append(probe.get_window_extent(renderer=renderer).width / bbox.width)
+        probe.remove()
+
+    x_axes = 0.5 - sum(widths) / 2
+    for (text_str, color), width in zip(segments, widths):
+        ax.text(
+            x_axes, y_axes, text_str, color=color, fontsize=fontsize,
+            transform=ax.transAxes, ha="left", va="bottom", clip_on=False,
+        )
+        x_axes += width
 
 
 def _clean_axes(ax) -> None:
@@ -212,6 +250,33 @@ def _draw_corner(bits: Sequence[float]) -> np.ndarray:
     return np.where(bits_arr > 0.5, bits_arr - _TRIPOD_CORNER_INSET, bits_arr + _TRIPOD_CORNER_INSET)
 
 
+#: 10% of the cuboid's edge length is enough to show each axis's direction;
+#: labels sit further out along the same direction (not scaled off the short
+#: line itself) so the three stay legible and separated. Shared between the
+#: actual plotting code and the corner-clearance search below, so a corner
+#: that looks clear by its own point can't still place a label on the data.
+_TRIPOD_AXIS_FRACTION = 0.10
+_TRIPOD_LABEL_FRACTION = 0.24
+
+
+def _tripod_anchor_points(corner: Sequence[float]) -> np.ndarray:
+    """The corner plus its three PC-label positions, in cube coordinates.
+
+    Clearance is checked against all four, not just the corner point: a
+    label sits ``_TRIPOD_LABEL_FRACTION`` further out than the corner along
+    its own axis, so it can land on data the corner itself is safely clear
+    of.
+    """
+    draw_corner = _draw_corner(corner)
+    points = [draw_corner]
+    for axis_index in range(3):
+        sign = 1.0 if corner[axis_index] <= 0.5 else -1.0
+        label_pos = draw_corner.copy()
+        label_pos[axis_index] = draw_corner[axis_index] + sign * _TRIPOD_LABEL_FRACTION
+        points.append(label_pos)
+    return np.stack(points, axis=0)
+
+
 def _select_tripod_corner(
     elev: float,
     azim: float,
@@ -221,44 +286,38 @@ def _select_tripod_corner(
 ) -> tuple[int, int, int]:
     """Which cube corner to anchor the axis tripod at, for this camera angle.
 
-    Conventional placement is the point: pick the most bottom-left of the 8
-    corners, *unless* that one sits too close to a region's own trajectory
-    data (a region whose trajectories do not fill the cube symmetrically can
-    otherwise leave the abstractly "bottom-left" corner in the middle of its
-    own data) — clearance is a safety floor here, not the primary ranking
-    criterion, so the corner does not jump to some other part of the screen
-    just because it is marginally clearer of the data. Clearance is measured
-    at the inset position the tripod is actually drawn at
-    (:func:`_draw_corner`), not the literal corner, since insetting toward
-    the cube body can itself erode clearance.
-
-    A corner can be safely clear of the data yet still land *above* or
-    *below* all of it, in the empty margin the region's title or legend sits
-    in. That is worse than a data collision would be (a title or legend
-    collision reads as broken, not just cramped), so staying within the
-    data's own vertical span is filtered for first, ahead of the clearance
-    floor, not merely as a tie-break within it.
+    A cube generically projects, under a fixed orthographic camera, as a
+    hexagon: exactly one of its 8 corners is the topmost point on screen and
+    one is the bottommost, with the other six forming the sides in between.
+    Because the cube is zoomed to nearly fill each panel, those two vertical
+    extremes land right where the title (above) or legend (below) sit — a
+    collision that no amount of clearance from the *data* can prevent, since
+    it is a property of the corner's position in the panel, not of where the
+    trajectories happen to be. The two extremes are therefore excluded
+    unconditionally, never re-entering consideration even as a fallback (a
+    tight-but-tolerable data clearance reads far better than a corner sitting
+    on top of the title or legend text). The six side corners are ranked by
+    clearance from the nearest trajectory point, measured not just at the
+    corner itself but at everywhere the tripod actually marks the page — the
+    inset corner it is drawn from (:func:`_draw_corner`) and all three PC
+    labels (:func:`_tripod_anchor_points`), since a label sits further out
+    than the corner and can land on data the corner point alone reads as
+    clear of — with a bottom-left tie-break.
     """
     candidates = []
-    data_y = np.concatenate([points[:, 1] for points in pooled_screen_by_region.values()])
-    data_y_min, data_y_max = float(data_y.min()), float(data_y.max())
     for bits in product((0.0, 1.0), repeat=3):
-        screen_corner = _project_to_screen(_draw_corner(bits)[None, :], elev, azim)[0]
+        anchor_points = _project_to_screen(_tripod_anchor_points(bits), elev, azim)
         clearance = min(
-            float(np.linalg.norm(points - screen_corner[None, :], axis=1).min())
+            float(np.linalg.norm(points[:, None, :] - anchor_points[None, :, :], axis=2).min())
             for points in pooled_screen_by_region.values()
         )
+        screen_corner = anchor_points[0]
         bottom_left_bias = -(screen_corner[0] + screen_corner[1])
         candidates.append((bits, clearance, bottom_left_bias, float(screen_corner[1])))
 
-    pool = [c for c in candidates if data_y_min <= c[3] <= data_y_max]
-    if not pool:
-        pool = candidates
-    safe = [c for c in pool if c[1] >= min_clearance]
-    if safe:
-        pool = safe
-    else:
-        pool = [max(pool, key=lambda c: c[1])]
+    sides = sorted(candidates, key=lambda c: c[3])[1:-1]
+    safe = [c for c in sides if c[1] >= min_clearance]
+    pool = safe if safe else sides
     best = max(pool, key=lambda c: c[2])
     return tuple(int(b) for b in best[0])
 
@@ -267,20 +326,31 @@ def shared_view_angle(
     fits_by_region: Mapping[str, Mapping[str, "pcs.PopulationPCAFit"]],
     *,
     n_components: int = 3,
-    elev_grid: Sequence[float] = tuple(range(-30, 55, 5)),
-    azim_grid: Sequence[float] = tuple(range(-180, 180, 5)),
+    elev_grid: Sequence[float] = tuple(range(-30, 75, 5)),
+    azim_grid: Sequence[float] = tuple(np.arange(-180, 180, 2)),
 ) -> tuple[float, float]:
     """One (elev, azim) that separates conditions well, with a legible tripod.
 
     Each region is scored with the same trajectory-separation objective
     :func:`plot_pc_trajectories_3d` uses per-region, summed across regions —
     this dominates the choice; the three PC directions do not need to be
-    evenly spread in angle to read fine as a tripod, so that term is only a
-    minimal gate against the two genuinely broken cases: an axis collapsing
-    to a point (``min_length_ratio``) and the tripod's corner landing on top
-    of a region's own trajectory data (``min_clearance``). Candidates failing
-    either are dropped before ranking by the separation score, with a
+    evenly spread in angle to read fine as a tripod, so this is only a
+    minimal gate against three genuinely broken cases: an axis collapsing to
+    a point (``min_length_ratio``), the tripod's corner landing on top of a
+    region's own trajectory data (``min_clearance``), and two axes rendering
+    as literally the same line (``min_gap_degrees`` — a small floor just for
+    legibility, not for an isometric-looking spread). Candidates failing any
+    of the three are dropped before ranking by the separation score, with a
     fallback to the single best-tripod angle if nothing clears the gate.
+
+    The tripod corner is a **single shared bit-pattern across every region**
+    (not chosen per region) — the whole point of the shared camera angle is
+    to let an observer track a given PC's direction across regions by its
+    position alone, which only holds if the tripod also lands in the same
+    place in every subplot. ``min_clearance`` is therefore the worst case
+    *across all regions at once* for that one corner, not each region's own
+    best corner, so a camera angle only passes if one corner choice works
+    for everyone.
     """
     regions = ordered_regions(fits_by_region)
     cube_scores_by_region: dict[str, dict[str, np.ndarray]] = {}
@@ -293,32 +363,27 @@ def shared_view_angle(
 
     min_length_ratio = 0.35
     min_clearance = 0.08
+    min_gap_degrees = 15.0
 
     best = (-np.inf, 22.0, -58.0)
     best_tripod_only = (-np.inf, 22.0, -58.0)
     for elev in elev_grid:
         for azim in azim_grid:
-            # Each region picks its own safe, bottom-left tripod corner (see
-            # _trajectories_panel) — the camera angle is shared, not the
-            # corner bit-pattern — so legibility is gated per-region on its
-            # own worst case, rather than forcing one corner to work for all.
-            length_ratio = np.inf
-            clearance = np.inf
-            for region, points in pooled_by_region.items():
-                screen_points = {region: _project_to_screen(points, elev, azim)}
-                corner = _select_tripod_corner(elev, azim, screen_points)
-                _gap, region_length_ratio = _axis_tripod_quality(elev, azim, corner)
-                screen_corner = _project_to_screen(_draw_corner(corner)[None, :], elev, azim)[0]
-                region_clearance = float(
-                    np.linalg.norm(screen_points[region] - screen_corner[None, :], axis=1).min()
-                )
-                length_ratio = min(length_ratio, region_length_ratio)
-                clearance = min(clearance, region_clearance)
+            screen_by_region = {
+                region: _project_to_screen(points, elev, azim) for region, points in pooled_by_region.items()
+            }
+            corner = _select_tripod_corner(elev, azim, screen_by_region)
+            gap, length_ratio = _axis_tripod_quality(elev, azim, corner)
+            anchor_points = _project_to_screen(_tripod_anchor_points(corner), elev, azim)
+            clearance = min(
+                float(np.linalg.norm(points[:, None, :] - anchor_points[None, :, :], axis=2).min())
+                for points in screen_by_region.values()
+            )
 
-            tripod_quality = length_ratio * clearance
+            tripod_quality = length_ratio * clearance * min(gap, min_gap_degrees)
             if tripod_quality > best_tripod_only[0]:
                 best_tripod_only = (tripod_quality, float(elev), float(azim))
-            if length_ratio < min_length_ratio or clearance < min_clearance:
+            if length_ratio < min_length_ratio or clearance < min_clearance or gap < min_gap_degrees:
                 continue
 
             total = 0.0
@@ -344,29 +409,28 @@ def _trajectories_panel(
     regions = ordered_regions(fits_by_region)
     elev, azim = shared_view_angle(fits_by_region, n_components=n_components)
 
-    # Each region picks its own safe, bottom-left tripod corner: the camera
-    # angle is shared across regions, but a single shared corner bit-pattern
-    # can force an unsafe compromise for a region whose own trajectories do
-    # not sit the same way inside the cube (see shared_view_angle).
+    # One shared tripod corner for every region (see shared_view_angle): the
+    # point of the shared camera angle is to let a PC's direction be tracked
+    # by its on-screen position alone across regions, which only holds if the
+    # tripod also lands in the same spot in every subplot.
     cube_by_region: dict[str, tuple[dict[str, np.ndarray], np.ndarray]] = {}
-    corner_by_region: dict[str, np.ndarray] = {}
-    draw_corner_by_region: dict[str, np.ndarray] = {}
+    pooled_screen_by_region: dict[str, np.ndarray] = {}
     for region in regions:
         fit = fits_by_region[region]["concatenated"]
         cube_scores, origin = _cube_normalize_region(fit)
         cube_by_region[region] = (cube_scores, origin)
         pooled = np.concatenate([values.T for values in cube_scores.values()], axis=0)
-        pooled_screen = {region: _project_to_screen(pooled, elev, azim)}
-        corner = np.array(_select_tripod_corner(elev, azim, pooled_screen), dtype=float)
-        corner_by_region[region] = corner
-        draw_corner_by_region[region] = _draw_corner(corner)
+        pooled_screen_by_region[region] = _project_to_screen(pooled, elev, azim)
+
+    corner = np.array(_select_tripod_corner(elev, azim, pooled_screen_by_region), dtype=float)
+    draw_corner = _draw_corner(corner)
 
     fig = _panel("A", FIGURE_WIDTH_IN, 1.95)
     left, right, bottom, top = 0.015, 0.985, 0.165, 0.865
     gap = 0.018
     n_cols = len(regions)
     panel_w = (right - left - gap * (n_cols - 1)) / n_cols
-    pad = 0.09
+    pad = 0.25
 
     for index, region in enumerate(regions):
         x0 = left + index * (panel_w + gap)
@@ -375,8 +439,6 @@ def _trajectories_panel(
         centers = np.asarray(fit.bin_centers_s, dtype=float)
         onset_index = int(np.argmin(np.abs(centers)))
         cube_scores, origin = cube_by_region[region]
-        corner = corner_by_region[region]
-        draw_corner = draw_corner_by_region[region]
 
         for condition, path in cube_scores.items():
             style = _condition_style(condition)
@@ -387,32 +449,36 @@ def _trajectories_panel(
                 color=style["color"], lw=0.9, ls=(0, (1.4, 1.4)), alpha=0.85,
             )
             ax.scatter(
-                *centroid, s=46, marker="o", facecolors="none",
-                edgecolors=style["color"], linewidths=1.3, depthshade=False, zorder=6,
+                *centroid, s=34, marker="o", facecolors="none",
+                edgecolors=style["color"], linewidths=1.2, depthshade=False, zorder=6,
             )
             ax.scatter(
-                *path[:, onset_index], color=style["color"], s=46, marker="*",
-                depthshade=False, edgecolors="white", linewidths=0.4, zorder=7,
+                *path[:, onset_index], color=style["color"], s=85, marker="*",
+                depthshade=False, edgecolors="white", linewidths=0.5, zorder=7,
             )
 
-        # Axis tripod is a small corner-anchored indicator, not a frame through
-        # the data: 10% of the cuboid's edge length is enough to show direction.
-        # Labels sit further out along the same direction (not scaled off the
-        # short line itself), so the three stay legible and separated.
-        axis_fraction = 0.10
-        label_fraction = 0.24
+        # Axis tripod is a small corner-anchored indicator, not a frame
+        # through the data (see _TRIPOD_AXIS_FRACTION / _TRIPOD_LABEL_FRACTION).
+        # A single shared corner cannot sit equally clear of all four regions'
+        # own trajectories (see shared_view_angle), so a white halo keeps the
+        # lines/labels legible even where they end up close to a trajectory.
+        halo = [patheffects.withStroke(linewidth=2.2, foreground="white")]
+        anchor_points = _tripod_anchor_points(corner)
         for axis_index, label in enumerate(("PC1", "PC2", "PC3")):
-            start = draw_corner.copy()
-            end = draw_corner.copy()
+            start = draw_corner
             sign = 1.0 if corner[axis_index] <= 0.5 else -1.0
-            end[axis_index] = draw_corner[axis_index] + sign * axis_fraction
-            ax.plot([start[0], end[0]], [start[1], end[1]], [start[2], end[2]], color=MUTED_INK, lw=0.9)
-            label_pos = draw_corner.copy()
-            label_pos[axis_index] = draw_corner[axis_index] + sign * label_fraction
-            ax.text(
+            end = draw_corner.copy()
+            end[axis_index] = draw_corner[axis_index] + sign * _TRIPOD_AXIS_FRACTION
+            line, = ax.plot(
+                [start[0], end[0]], [start[1], end[1]], [start[2], end[2]], color=MUTED_INK, lw=0.9
+            )
+            line.set_path_effects(halo)
+            label_pos = anchor_points[axis_index + 1]
+            text = ax.text(
                 label_pos[0], label_pos[1], label_pos[2], label,
                 fontsize=6, color=MUTED_INK, ha="center", va="center",
             )
+            text.set_path_effects(halo)
 
         ax.set_proj_type("ortho")
         ax.view_init(elev=elev, azim=azim)
@@ -428,9 +494,9 @@ def _trajectories_panel(
         for c in pcs.CONDITION_ORDER
     ]
     handles += [
-        Line2D([0], [0], color=MUTED_INK, lw=0, marker="*", ms=7, label="Fixation onset"),
+        Line2D([0], [0], color=MUTED_INK, lw=0, marker="*", ms=9.5, label="Fixation onset"),
         Line2D(
-            [0], [0], lw=0, marker="o", ms=6.5,
+            [0], [0], lw=0, marker="o", ms=5.5,
             markerfacecolor="none", markeredgecolor=MUTED_INK, label="Centroid",
         ),
         Line2D([0], [0], color=MUTED_INK, lw=1.0, ls=(0, (1.4, 1.4)), label="Centroid to origin"),
@@ -705,9 +771,15 @@ def _comovement_panel(
         ax_top.axhline(0.0, color=MUTED_INK, lw=0.6)
         ax_top.axvline(0.0, color=MUTED_INK, lw=0.6)
         plt.setp(ax_top.get_xticklabels(), visible=False)
-        ax_top.set_title(
-            f"{region_label(example_region)}: {style_a['label']} vs {style_b['label']}",
-            loc="center", fontsize=7.3,
+        _colored_title(
+            ax_top,
+            [
+                (f"{region_label(example_region)}: ", INK),
+                (style_a["label"], style_a["color"]),
+                (" vs ", INK),
+                (style_b["label"], style_b["color"]),
+            ],
+            fontsize=7.3,
         )
         if col == 0:
             ax_top.set_ylabel("PC1 deviation\nfrom centroid (a.u.)", fontsize=6.6)
@@ -716,7 +788,13 @@ def _comovement_panel(
         ax_bottom.fill_between(centers, 0.0, per_bin, where=per_bin >= 0, color="#2a7f62", alpha=0.55, linewidth=0)
         ax_bottom.fill_between(centers, 0.0, per_bin, where=per_bin < 0, color="#a33a3a", alpha=0.55, linewidth=0)
         ax_bottom.axhline(0.0, color=MUTED_INK, lw=0.6)
-        ax_bottom.axhline(float(profile["observed"]), color=INK, lw=1.0)
+        mean_value = float(profile["observed"])
+        ax_bottom.axhline(mean_value, color=INK, lw=1.0)
+        ax_bottom.text(
+            centers.min(), mean_value, f"{mean_value:.2f}",
+            color=INK, fontsize=6.0, ha="left", va="bottom",
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.75, pad=0.5),
+        )
         ax_bottom.axvline(0.0, color=MUTED_INK, lw=0.6)
         ax_bottom.set_xlabel("Time from fixation onset (ms)", fontsize=6.8)
         if col == 0:

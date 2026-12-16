@@ -200,30 +200,41 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
 
 - **A** (`A_pc_trajectories`) is one minimal 3D panel per region, the top-3 PC
   trajectories in the shared concatenated basis. Every region is drawn from the
-  **same** camera angle: `shared_view_angle` ranks candidate angles mainly by
-  the summed per-region trajectory-separation score, subject only to two
-  minimal legibility gates (`min_length_ratio`, `min_clearance`) that stop one
-  axis from projecting to near-zero length or the axis tripod from overlapping
-  real data — it does **not** otherwise optimise for wide angular separation
-  between the three projected PC axes, since a visually cleaner trajectory
-  view was judged more important than isometric-looking axes once the tripod
-  itself is short and legible. Each PC is independently rescaled into a
-  `[0, 1]` range per region (`_cube_normalize_region`), and the axes are drawn
-  as three short edges (10% of the cuboid's edge length, `axis_fraction`) of
-  that unit cuboid, anchored just inside one of its corners — a small
-  coordinate tripod, not a frame through the data — so absolute scale is not
-  comparable across regions. Unlike the camera angle, **the anchor corner is
-  chosen independently per region** (`_select_tripod_corner`): among corners
-  whose drawn position stays within the data's own on-screen vertical span
-  (so the tripod never strays into the title above or the legend below), it
-  prefers one with enough clearance from the nearest trajectory point, then
-  breaks ties toward the bottom-left. Each condition's time-averaged centroid
-  is marked with a hollow circle and joined to the mapped *origin* (not the
-  cuboid corner) by a dotted line, which is what makes the origin's location,
-  and the offset between conditions, legible without drawing the origin
-  itself; each trajectory's fixation-onset sample is marked with a filled
-  star, chosen alongside the hollow centroid circle so the two stay visible
-  even where they spatially overlap.
+  **same** camera angle *and* the axis tripod is anchored at the **same**
+  cuboid corner in every subplot — not just the same (elev, azim) — so a given
+  PC's direction can be tracked by its on-screen position alone across
+  regions, not only by its label. `shared_view_angle` ranks candidate angles
+  mainly by the summed per-region trajectory-separation score, subject to
+  three minimal legibility gates: an axis collapsing to near-zero length
+  (`min_length_ratio`), two axes rendering as the same line (`min_gap_degrees`
+  — a small floor just so the labels stay distinguishable, not an
+  isometric-spread target), and the shared tripod corner landing on top of
+  *any* region's own data (`min_clearance`, the worst case across all four
+  regions for that one corner). It does **not** otherwise optimise for wide
+  angular separation between the three projected PC axes, since a visually
+  cleaner trajectory view was judged more important than isometric-looking
+  axes once the tripod itself is short and legible. Each PC is independently
+  rescaled into a `[0, 1]` range per region (`_cube_normalize_region`), and
+  the axes are drawn as three short edges (10% of the cuboid's edge length,
+  `_TRIPOD_AXIS_FRACTION`) of that unit cuboid, anchored just inside one of
+  its corners — a small coordinate tripod, not a frame through the data — so
+  absolute scale is not comparable across regions. `_select_tripod_corner`
+  picks that one shared corner: a cuboid's projection is a hexagon (one
+  topmost corner, one bottommost, six along the sides), and because the
+  cuboid is zoomed to nearly fill each panel, the two vertical extremes would
+  always land on the title or legend regardless of data — so they are
+  excluded outright, and the best-clearance side corner is used instead
+  (clearance is checked at the corner *and* all three PC labels, since a
+  label sits further out and can clip data the corner point reads as clear
+  of). A thin white halo behind the tripod's lines and labels keeps them
+  legible even on the one region where the shared corner still ends up
+  closest to that region's own trajectories. Each condition's time-averaged
+  centroid is marked with a hollow circle and joined to the mapped *origin*
+  (not the cuboid corner) by a dotted line, which is what makes the origin's
+  location, and the offset between conditions, legible without drawing the
+  origin itself; each trajectory's fixation-onset sample is marked with a
+  larger filled star, chosen alongside the smaller hollow centroid circle so
+  the two stay visible even where they spatially overlap.
 - **B** (`B_pc_separation_boxplots`) quantifies what A shows by eye: box plots
   of the per-bin absolute difference between each pair of conditions, shown
   **separately for PC1, PC2 and PC3** (not aggregated into one 3D distance) —
@@ -241,9 +252,14 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
   entirely in solid lines. Two worked examples (one region, two condition
   pairs) each show the PC1 deviation-from-centroid traces (top row) and the
   dot product summed across **every** retained PC (bottom row, shaded by
-  sign); a third, equal-width column summarises the same per-bin dot product
-  as box plots across all regions and pairs, with the median bar also named
-  in the legend. A diamond marks each box's mean: solid when the
+  sign), with the observed mean value printed above its horizontal reference
+  line; each example's title names the two conditions in their own trace
+  colors (`_colored_title`, a per-segment "rainbow text" title since
+  `ax.set_title` cannot color individual words), so the title doubles as a
+  legend for that pair. A third, equal-width column summarises the same
+  per-bin dot product as box plots across all regions and pairs, with the
+  median bar also named in the legend. A diamond marks each box's mean: solid
+  when the
   circular-shift null is exceeded (FDR-corrected across all 12 region x pair
   tests — `C_pc_comovement_shift_test.csv`), hollow otherwise. Brackets mark
   FDR-corrected pairwise contrasts between the three pairs' comovement
