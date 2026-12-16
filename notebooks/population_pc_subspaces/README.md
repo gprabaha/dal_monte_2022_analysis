@@ -200,29 +200,41 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
 
 - **A** (`A_pc_trajectories`) is one minimal 3D panel per region, the top-3 PC
   trajectories in the shared concatenated basis. Every region is drawn from the
-  **same** camera angle (`shared_view_angle` maximises the summed per-region
-  separation score times an axis-visibility term, rather than optimising each
-  region's view independently, or ignoring whether the three axes themselves
-  stay legible — `_axis_orthogonality_score` rewards a camera where the
-  projected PC1/PC2/PC3 directions stay close to evenly spread, isometric-style,
-  with none collapsing edge-on to the camera). Each PC is independently
-  rescaled into a `[0, 1]` range per region, and the axes are drawn as the
-  three edges of that unit cuboid emanating from whichever corner projects
-  furthest to the bottom-left — a small coordinate tripod, not a frame through
-  the data — so absolute scale is not comparable across regions. Each
-  condition's time-averaged centroid is marked with a diamond and joined to the
-  mapped *origin* (not the cuboid corner) by a dotted line, which is what makes
-  the origin's location, and the offset between conditions, legible without
-  drawing the origin itself.
+  **same** camera angle: `shared_view_angle` ranks candidate angles mainly by
+  the summed per-region trajectory-separation score, subject only to two
+  minimal legibility gates (`min_length_ratio`, `min_clearance`) that stop one
+  axis from projecting to near-zero length or the axis tripod from overlapping
+  real data — it does **not** otherwise optimise for wide angular separation
+  between the three projected PC axes, since a visually cleaner trajectory
+  view was judged more important than isometric-looking axes once the tripod
+  itself is short and legible. Each PC is independently rescaled into a
+  `[0, 1]` range per region (`_cube_normalize_region`), and the axes are drawn
+  as three short edges (10% of the cuboid's edge length, `axis_fraction`) of
+  that unit cuboid, anchored just inside one of its corners — a small
+  coordinate tripod, not a frame through the data — so absolute scale is not
+  comparable across regions. Unlike the camera angle, **the anchor corner is
+  chosen independently per region** (`_select_tripod_corner`): among corners
+  whose drawn position stays within the data's own on-screen vertical span
+  (so the tripod never strays into the title above or the legend below), it
+  prefers one with enough clearance from the nearest trajectory point, then
+  breaks ties toward the bottom-left. Each condition's time-averaged centroid
+  is marked with a hollow circle and joined to the mapped *origin* (not the
+  cuboid corner) by a dotted line, which is what makes the origin's location,
+  and the offset between conditions, legible without drawing the origin
+  itself; each trajectory's fixation-onset sample is marked with a filled
+  star, chosen alongside the hollow centroid circle so the two stay visible
+  even where they spatially overlap.
 - **B** (`B_pc_separation_boxplots`) quantifies what A shows by eye: box plots
   of the per-bin absolute difference between each pair of conditions, shown
   **separately for PC1, PC2 and PC3** (not aggregated into one 3D distance) —
   the point being to show *which* component carries which separation. PC1
   typically separates both face conditions from object; PC2 typically
-  separates the two face conditions from each other. Brackets mark
-  FDR-corrected pairwise contrasts between the three distance distributions
-  within a region x PC group (paired Wilcoxon, matched by time bin — pooled
-  across all `4 regions x 3 PCs x 3 pairs = 36` tests in one family,
+  separates the two face conditions from each other. The three PCs' box
+  clusters are spaced apart (`cluster_spacing`) so each PC's own trend across
+  the three pairs stays visually distinct. Brackets mark FDR-corrected
+  pairwise contrasts between the three distance distributions within a region
+  x PC group (paired Wilcoxon, matched by time bin — pooled across all
+  `4 regions x 3 PCs x 3 pairs = 36` tests in one family,
   `B_pc_separation_boxplots_stats.csv`).
 - **C** (`C_pc_comovement_overlap`) is the deviation-correlation ("do the
   conditions move together, once their centroids are removed?") measure, drawn
@@ -230,12 +242,15 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
   pairs) each show the PC1 deviation-from-centroid traces (top row) and the
   dot product summed across **every** retained PC (bottom row, shaded by
   sign); a third, equal-width column summarises the same per-bin dot product
-  as box plots across all regions and pairs. A diamond marks each box's mean:
-  solid when the circular-shift null is exceeded (FDR-corrected across all 12
-  region x pair tests — `C_pc_comovement_shift_test.csv`), hollow otherwise.
-  Brackets mark FDR-corrected pairwise contrasts between the three pairs'
-  comovement **means** within each region (paired Wilcoxon, matched by time
-  bin — `C_pc_comovement_pairwise_stats.csv`).
+  as box plots across all regions and pairs, with the median bar also named
+  in the legend. A diamond marks each box's mean: solid when the
+  circular-shift null is exceeded (FDR-corrected across all 12 region x pair
+  tests — `C_pc_comovement_shift_test.csv`), hollow otherwise. Brackets mark
+  FDR-corrected pairwise contrasts between the three pairs' comovement
+  **means** within each region (paired Wilcoxon, matched by time bin —
+  `C_pc_comovement_pairwise_stats.csv`).
+
+All subplot titles across A, B and C are centered (not left-aligned).
 
 ## Source modules
 
