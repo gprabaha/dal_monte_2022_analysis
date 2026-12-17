@@ -212,6 +212,11 @@ _TRIPOD_LABEL_FRACTION = 0.27
 _TRIPOD_ANCHOR_CANDIDATE_X = tuple(round(x, 3) for x in np.arange(0.0, 0.32, 0.02))
 _TRIPOD_ANCHOR_CANDIDATE_Y = tuple(round(y, 3) for y in np.arange(0.0, 0.47, 0.02))
 
+#: Added to the searched anchor's y-coordinate afterwards, so the tripod sits
+#: a little above wherever the clearance search alone would put it, rather
+#: than flush against the bottom of the panel.
+_TRIPOD_ANCHOR_Y_NUDGE = 0.04
+
 
 def _project_points_to_axes_fraction(ax, points_xy: np.ndarray) -> np.ndarray:
     """Where matplotlib would actually draw each 2D point, in axes fraction."""
@@ -328,7 +333,10 @@ def _trajectories_panel(
         x0 = left + index * (panel_w + gap)
         ax = fig.add_axes([x0, bottom, panel_w, top - bottom])
         ax.set_aspect("equal")
-        ax.margins(0.2)
+        # margins=m sets the view range to data_range * (1 + 2m); 0.109 (down
+        # from an earlier 0.2) shrinks that range by ~15%, magnifying the
+        # plotted trajectories by the same amount within the same panel box.
+        ax.margins(0.109)
         axes_by_region[region] = ax
 
         fit = fits_by_region[region]["concatenated"]
@@ -371,6 +379,7 @@ def _trajectories_panel(
         points = np.concatenate(dense_points, axis=0)
         data_axes_fraction = _project_points_to_axes_fraction(ax, points)
         anchor = np.asarray(_select_tripod_anchor(tripod_directions, axes_aspect, data_axes_fraction))
+        anchor = anchor + np.array([0.0, _TRIPOD_ANCHOR_Y_NUDGE])
 
         # Axis tripod is a 2D overlay (Line2D/text2D with
         # transform=ax.transAxes), placed at this region's own anchor,
