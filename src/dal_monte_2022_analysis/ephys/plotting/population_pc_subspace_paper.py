@@ -503,12 +503,12 @@ def _trajectories_panel(
                 color=style["color"], lw=0.9, ls=(0, (1.4, 1.4)), alpha=0.85,
             )
             ax.scatter(
-                *centroid, s=34, marker="o", facecolors="none",
-                edgecolors=style["color"], linewidths=1.2, depthshade=False, zorder=6,
+                *centroid, s=40, marker="o", facecolors=INK,
+                edgecolors="white", linewidths=1.0, depthshade=False, zorder=6,
             )
             ax.scatter(
-                *path[:, onset_index], color=style["color"], s=85, marker="*",
-                depthshade=False, edgecolors="white", linewidths=0.5, zorder=7,
+                *path[:, onset_index], color=INK, s=120, marker="*",
+                depthshade=False, edgecolors="white", linewidths=0.9, zorder=7,
             )
 
         # Axis tripod is a small corner-anchored indicator, not a frame
@@ -548,10 +548,13 @@ def _trajectories_panel(
         for c in pcs.CONDITION_ORDER
     ]
     handles += [
-        Line2D([0], [0], color=INK, lw=0, marker="*", ms=9.5, label="Fixation onset"),
         Line2D(
-            [0], [0], lw=0, marker="o", ms=5.5,
-            markerfacecolor="none", markeredgecolor=INK, label="Centroid",
+            [0], [0], lw=0, marker="*", ms=12.0,
+            markerfacecolor=INK, markeredgecolor="white", markeredgewidth=0.9, label="Fixation onset",
+        ),
+        Line2D(
+            [0], [0], lw=0, marker="o", ms=6.5,
+            markerfacecolor=INK, markeredgecolor="white", markeredgewidth=1.0, label="Centroid",
         ),
         Line2D([0], [0], color=INK, lw=1.0, ls=(0, (1.4, 1.4)), label="Centroid to origin"),
     ]
