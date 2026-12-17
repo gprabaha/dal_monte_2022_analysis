@@ -205,17 +205,24 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
   PC's direction can be tracked by its on-screen position alone across
   regions, not only by its label. `shared_view_angle` ranks candidate angles
   mainly by the summed per-region trajectory-separation score, subject to
-  three minimal legibility gates: an axis collapsing to near-zero length
+  four minimal gates: an axis collapsing to near-zero length
   (`min_length_ratio`), two axes rendering as the same line (`min_gap_degrees`
   — a small floor just so the labels stay distinguishable, not an
-  isometric-spread target), and the shared tripod corner landing on top of
+  isometric-spread target), the shared tripod corner landing too close to
   *any* region's own data (`min_clearance`, the worst case across all four
-  regions for that one corner). It does **not** otherwise optimise for wide
-  angular separation between the three projected PC axes, since a visually
-  cleaner trajectory view was judged more important than isometric-looking
-  axes once the tripod itself is short and legible. Each PC is independently
-  rescaled into a `[0, 1]` range per region (`_cube_normalize_region`), and
-  the axes are drawn as three short edges (10% of the cuboid's edge length,
+  regions for that one corner — set comfortably above zero, since a thin
+  white halo behind the tripod helps legibility but can't rescue a tripod
+  drawn straight through a dense trajectory loop), and that corner's rank
+  among the cuboid's six viable ("side") corners when sorted by how
+  bottom-left they are, which must fall in the better half of that ranking
+  (`max_bottom_left_rank`) so the tripod reads as a conventional bottom-left
+  axis indicator rather than wherever the data happens to leave the most
+  empty space. It does **not** otherwise optimise for wide angular
+  separation between the three projected PC axes, since a visually cleaner
+  trajectory view was judged more important than isometric-looking axes once
+  the tripod itself is short and legible. Each PC is independently rescaled
+  into a `[0, 1]` range per region (`_cube_normalize_region`), and the axes
+  are drawn as three short edges (15% of the cuboid's edge length,
   `_TRIPOD_AXIS_FRACTION`) of that unit cuboid, anchored just inside one of
   its corners — a small coordinate tripod, not a frame through the data — so
   absolute scale is not comparable across regions. `_select_tripod_corner`
@@ -223,12 +230,16 @@ recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
   topmost corner, one bottommost, six along the sides), and because the
   cuboid is zoomed to nearly fill each panel, the two vertical extremes would
   always land on the title or legend regardless of data — so they are
-  excluded outright, and the best-clearance side corner is used instead
-  (clearance is checked at the corner *and* all three PC labels, since a
+  excluded outright, and among the remaining six the best-clearance one is
+  used (clearance is checked at the corner *and* all three PC labels, since a
   label sits further out and can clip data the corner point reads as clear
-  of). A thin white halo behind the tripod's lines and labels keeps them
-  legible even on the one region where the shared corner still ends up
-  closest to that region's own trajectories. Each condition's time-averaged
+  of), constrained by `shared_view_angle`'s bottom-left-rank gate above to
+  one of the three more bottom-left of those six. The tripod's lines and
+  PC1/PC2/PC3 labels, like the "Fixation onset" / "Centroid" / "Centroid to
+  origin" legend entries, are drawn in the same near-black ink as the rest of
+  the figure's text (not the lighter muted tone used for de-emphasised
+  reference elements elsewhere), with a thin white halo behind the lines and
+  labels for extra legibility against the trajectories. Each condition's time-averaged
   centroid is marked with a hollow circle and joined to the mapped *origin*
   (not the cuboid corner) by a dotted line, which is what makes the origin's
   location, and the offset between conditions, legible without drawing the

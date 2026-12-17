@@ -250,12 +250,12 @@ def _draw_corner(bits: Sequence[float]) -> np.ndarray:
     return np.where(bits_arr > 0.5, bits_arr - _TRIPOD_CORNER_INSET, bits_arr + _TRIPOD_CORNER_INSET)
 
 
-#: 10% of the cuboid's edge length is enough to show each axis's direction;
+#: 15% of the cuboid's edge length is enough to show each axis's direction;
 #: labels sit further out along the same direction (not scaled off the short
 #: line itself) so the three stay legible and separated. Shared between the
 #: actual plotting code and the corner-clearance search below, so a corner
 #: that looks clear by its own point can't still place a label on the data.
-_TRIPOD_AXIS_FRACTION = 0.10
+_TRIPOD_AXIS_FRACTION = 0.15
 _TRIPOD_LABEL_FRACTION = 0.24
 
 
@@ -277,14 +277,13 @@ def _tripod_anchor_points(corner: Sequence[float]) -> np.ndarray:
     return np.stack(points, axis=0)
 
 
-def _select_tripod_corner(
+def _side_corner_candidates(
     elev: float,
     azim: float,
     pooled_screen_by_region: Mapping[str, np.ndarray],
-    *,
-    min_clearance: float = 0.06,
-) -> tuple[int, int, int]:
-    """Which cube corner to anchor the axis tripod at, for this camera angle.
+) -> list[tuple[tuple[float, float, float], float, float]]:
+    """The 6 "side" cube corners (every corner but the two vertical screen
+    extremes), each with its data clearance and its bottom-left screen bias.
 
     A cube generically projects, under a fixed orthographic camera, as a
     hexagon: exactly one of its 8 corners is the topmost point on screen and
@@ -293,16 +292,13 @@ def _select_tripod_corner(
     extremes land right where the title (above) or legend (below) sit — a
     collision that no amount of clearance from the *data* can prevent, since
     it is a property of the corner's position in the panel, not of where the
-    trajectories happen to be. The two extremes are therefore excluded
-    unconditionally, never re-entering consideration even as a fallback (a
-    tight-but-tolerable data clearance reads far better than a corner sitting
-    on top of the title or legend text). The six side corners are ranked by
-    clearance from the nearest trajectory point, measured not just at the
-    corner itself but at everywhere the tripod actually marks the page — the
-    inset corner it is drawn from (:func:`_draw_corner`) and all three PC
-    labels (:func:`_tripod_anchor_points`), since a label sits further out
-    than the corner and can land on data the corner point alone reads as
-    clear of — with a bottom-left tie-break.
+    trajectories happen to be. The two extremes are therefore excluded here
+    unconditionally, never re-entering consideration even as a fallback.
+    Clearance is measured not just at the corner itself but at everywhere the
+    tripod actually marks the page — the inset corner it is drawn from,
+    :func:`_draw_corner`, and all three PC labels, :func:`_tripod_anchor_points`,
+    since a label sits further out than the corner and can land on data the
+    corner point alone reads as clear of.
     """
     candidates = []
     for bits in product((0.0, 1.0), repeat=3):
@@ -314,12 +310,49 @@ def _select_tripod_corner(
         screen_corner = anchor_points[0]
         bottom_left_bias = -(screen_corner[0] + screen_corner[1])
         candidates.append((bits, clearance, bottom_left_bias, float(screen_corner[1])))
+    return sorted(candidates, key=lambda c: c[3])[1:-1]
 
-    sides = sorted(candidates, key=lambda c: c[3])[1:-1]
-    safe = [c for c in sides if c[1] >= min_clearance]
-    pool = safe if safe else sides
-    best = max(pool, key=lambda c: c[2])
+
+def _select_tripod_corner(
+    elev: float,
+    azim: float,
+    pooled_screen_by_region: Mapping[str, np.ndarray],
+) -> tuple[int, int, int]:
+    """Which cube corner to anchor the axis tripod at, for this camera angle.
+
+    Among the six side corners (see :func:`_side_corner_candidates`), the one
+    with the best data clearance is used, with ties (and near-ties, since the
+    camera-angle search in :func:`shared_view_angle` already restricts
+    candidates to angles where a clear corner is also a reasonably
+    bottom-left one) broken toward the most bottom-left corner — a
+    conventional axis-indicator placement is the point of the tripod.
+    """
+    sides = _side_corner_candidates(elev, azim, pooled_screen_by_region)
+    best = max(sides, key=lambda c: (c[1], c[2]))
     return tuple(int(b) for b in best[0])
+
+
+def _tripod_corner_bottom_left_rank(
+    elev: float,
+    azim: float,
+    pooled_screen_by_region: Mapping[str, np.ndarray],
+    corner: Sequence[float],
+) -> int:
+    """This corner's rank among the 6 side corners by bottom-left-ness.
+
+    0 is the single most bottom-left side corner, 5 the least (i.e. the most
+    top-right). Used by :func:`shared_view_angle` to require that the corner
+    :func:`_select_tripod_corner` would actually pick — chosen there for data
+    clearance — also reads as a plausibly bottom-left placement, not merely
+    "the clearest corner, wherever that happens to be."
+    """
+    sides = _side_corner_candidates(elev, azim, pooled_screen_by_region)
+    order = sorted(range(len(sides)), key=lambda i: -sides[i][2])
+    corner_bits = tuple(float(b) for b in corner)
+    for rank, index in enumerate(order):
+        if sides[index][0] == corner_bits:
+            return rank
+    return len(sides) - 1
 
 
 def shared_view_angle(
@@ -329,19 +362,33 @@ def shared_view_angle(
     elev_grid: Sequence[float] = tuple(range(-30, 75, 5)),
     azim_grid: Sequence[float] = tuple(np.arange(-180, 180, 2)),
 ) -> tuple[float, float]:
-    """One (elev, azim) that separates conditions well, with a legible tripod.
+    """One (elev, azim) that separates conditions well, with a legible,
+    bottom-left tripod.
 
     Each region is scored with the same trajectory-separation objective
     :func:`plot_pc_trajectories_3d` uses per-region, summed across regions —
-    this dominates the choice; the three PC directions do not need to be
-    evenly spread in angle to read fine as a tripod, so this is only a
-    minimal gate against three genuinely broken cases: an axis collapsing to
-    a point (``min_length_ratio``), the tripod's corner landing on top of a
-    region's own trajectory data (``min_clearance``), and two axes rendering
-    as literally the same line (``min_gap_degrees`` — a small floor just for
-    legibility, not for an isometric-looking spread). Candidates failing any
-    of the three are dropped before ranking by the separation score, with a
-    fallback to the single best-tripod angle if nothing clears the gate.
+    this dominates the choice among camera angles that pass four gates: an
+    axis collapsing to a point (``min_length_ratio``), the tripod corner
+    (see :func:`_select_tripod_corner`) landing exactly on top of a region's
+    own trajectory data (``min_clearance`` — comfortably above zero, since a
+    thin white halo behind the drawn tripod helps but can't rescue a tripod
+    drawn straight through a dense trajectory loop), two axes rendering as
+    literally the same line (``min_gap_degrees``), and — the gate that
+    actually enforces "bottom-left" — that corner's rank among the six side
+    corners when sorted by how bottom-left they are, which must be in the
+    better *half* of that ranking (``max_bottom_left_rank``). That last gate
+    is what matters here: :func:`_select_tripod_corner` always picks
+    whichever side corner has the best data clearance, with no bottom-left
+    preference of its own, so without this gate the camera-angle search would
+    happily settle on angles where the clearest corner is in the top-right.
+    Requiring both "clear enough" and "bottom-left enough" at once is a real
+    trade-off against raw separation score — on this dataset, a handful of
+    camera angles manage roughly two thirds of the unconstrained-best score
+    while keeping the corner genuinely clear and in the bottom-left half, and
+    that is what this search finds. Candidates failing any gate are dropped
+    before ranking by separation score, with a fallback to the single
+    best-tripod angle (by legibility alone, ignoring bottom-left-ness) if
+    nothing clears every gate at once.
 
     The tripod corner is a **single shared bit-pattern across every region**
     (not chosen per region) — the whole point of the shared camera angle is
@@ -362,8 +409,9 @@ def shared_view_angle(
         pooled_by_region[region] = np.concatenate([values.T for values in cube_scores.values()], axis=0)
 
     min_length_ratio = 0.35
-    min_clearance = 0.08
+    min_clearance = 0.04
     min_gap_degrees = 15.0
+    max_bottom_left_rank = 2
 
     best = (-np.inf, 22.0, -58.0)
     best_tripod_only = (-np.inf, 22.0, -58.0)
@@ -379,11 +427,17 @@ def shared_view_angle(
                 float(np.linalg.norm(points[:, None, :] - anchor_points[None, :, :], axis=2).min())
                 for points in screen_by_region.values()
             )
+            bottom_left_rank = _tripod_corner_bottom_left_rank(elev, azim, screen_by_region, corner)
 
             tripod_quality = length_ratio * clearance * min(gap, min_gap_degrees)
             if tripod_quality > best_tripod_only[0]:
                 best_tripod_only = (tripod_quality, float(elev), float(azim))
-            if length_ratio < min_length_ratio or clearance < min_clearance or gap < min_gap_degrees:
+            if (
+                length_ratio < min_length_ratio
+                or clearance < min_clearance
+                or gap < min_gap_degrees
+                or bottom_left_rank > max_bottom_left_rank
+            ):
                 continue
 
             total = 0.0
@@ -470,13 +524,13 @@ def _trajectories_panel(
             end = draw_corner.copy()
             end[axis_index] = draw_corner[axis_index] + sign * _TRIPOD_AXIS_FRACTION
             line, = ax.plot(
-                [start[0], end[0]], [start[1], end[1]], [start[2], end[2]], color=MUTED_INK, lw=0.9
+                [start[0], end[0]], [start[1], end[1]], [start[2], end[2]], color=INK, lw=0.9
             )
             line.set_path_effects(halo)
             label_pos = anchor_points[axis_index + 1]
             text = ax.text(
                 label_pos[0], label_pos[1], label_pos[2], label,
-                fontsize=6, color=MUTED_INK, ha="center", va="center",
+                fontsize=6, color=INK, ha="center", va="center",
             )
             text.set_path_effects(halo)
 
@@ -494,12 +548,12 @@ def _trajectories_panel(
         for c in pcs.CONDITION_ORDER
     ]
     handles += [
-        Line2D([0], [0], color=MUTED_INK, lw=0, marker="*", ms=9.5, label="Fixation onset"),
+        Line2D([0], [0], color=INK, lw=0, marker="*", ms=9.5, label="Fixation onset"),
         Line2D(
             [0], [0], lw=0, marker="o", ms=5.5,
-            markerfacecolor="none", markeredgecolor=MUTED_INK, label="Centroid",
+            markerfacecolor="none", markeredgecolor=INK, label="Centroid",
         ),
-        Line2D([0], [0], color=MUTED_INK, lw=1.0, ls=(0, (1.4, 1.4)), label="Centroid to origin"),
+        Line2D([0], [0], color=INK, lw=1.0, ls=(0, (1.4, 1.4)), label="Centroid to origin"),
     ]
     fig.legend(
         handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.0),
