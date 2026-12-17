@@ -198,54 +198,70 @@ first run and reuses that cache on every later run; delete it to force a
 recompute. The PDF and 400 dpi PNG files, plus the CSVs below, go in
 `figures/paper` under the all-units output directory.
 
-- **A** (`A_pc_trajectories`) is one minimal 3D panel per region, the top-3 PC
-  trajectories in the shared concatenated basis. Every region is drawn from the
-  **same** camera angle *and* the axis tripod is anchored at the **same**
-  cuboid corner in every subplot — not just the same (elev, azim) — so a given
-  PC's direction can be tracked by its on-screen position alone across
-  regions, not only by its label. `shared_view_angle` ranks candidate angles
-  mainly by the summed per-region trajectory-separation score, subject to
-  four minimal gates: an axis collapsing to near-zero length
-  (`min_length_ratio`), two axes rendering as the same line (`min_gap_degrees`
-  — a small floor just so the labels stay distinguishable, not an
-  isometric-spread target), the shared tripod corner landing too close to
-  *any* region's own data (`min_clearance`, the worst case across all four
-  regions for that one corner — set comfortably above zero, since a thin
-  white halo behind the tripod helps legibility but can't rescue a tripod
-  drawn straight through a dense trajectory loop), and that corner's rank
-  among the cuboid's six viable ("side") corners when sorted by how
-  bottom-left they are, which must fall in the better half of that ranking
-  (`max_bottom_left_rank`) so the tripod reads as a conventional bottom-left
-  axis indicator rather than wherever the data happens to leave the most
-  empty space. It does **not** otherwise optimise for wide angular
-  separation between the three projected PC axes, since a visually cleaner
-  trajectory view was judged more important than isometric-looking axes once
-  the tripod itself is short and legible. Each PC is independently rescaled
-  into a `[0, 1]` range per region (`_cube_normalize_region`), and the axes
-  are drawn as three short edges (15% of the cuboid's edge length,
-  `_TRIPOD_AXIS_FRACTION`) of that unit cuboid, anchored just inside one of
-  its corners — a small coordinate tripod, not a frame through the data — so
-  absolute scale is not comparable across regions. `_select_tripod_corner`
-  picks that one shared corner: a cuboid's projection is a hexagon (one
-  topmost corner, one bottommost, six along the sides), and because the
-  cuboid is zoomed to nearly fill each panel, the two vertical extremes would
-  always land on the title or legend regardless of data — so they are
-  excluded outright, and among the remaining six the best-clearance one is
-  used (clearance is checked at the corner *and* all three PC labels, since a
-  label sits further out and can clip data the corner point reads as clear
-  of), constrained by `shared_view_angle`'s bottom-left-rank gate above to
-  one of the three more bottom-left of those six. The tripod's lines and
-  PC1/PC2/PC3 labels, like the "Fixation onset" / "Centroid" / "Centroid to
-  origin" legend entries, are drawn in the same near-black ink as the rest of
-  the figure's text (not the lighter muted tone used for de-emphasised
-  reference elements elsewhere), with a thin white halo behind the lines and
-  labels for extra legibility against the trajectories. Each condition's time-averaged
-  centroid is marked with a hollow circle and joined to the mapped *origin*
-  (not the cuboid corner) by a dotted line, which is what makes the origin's
-  location, and the offset between conditions, legible without drawing the
-  origin itself; each trajectory's fixation-onset sample is marked with a
-  larger filled star, chosen alongside the smaller hollow centroid circle so
-  the two stay visible even where they spatially overlap.
+- **A** (`A_pc_trajectories`) is one minimal panel per region, the top-3 PC
+  trajectories in the shared concatenated basis, every region drawn through the
+  **same fixed rotation** so a given PC's direction can be tracked by its
+  on-screen position alone across regions, not only by its label. This is
+  deliberately not a camera-angle search: with three mutually orthogonal axes,
+  pinning any two of them to the full screen width and height (exactly
+  horizontal and exactly vertical) leaves no room for the third, which becomes
+  the view axis and projects to a single point — under matplotlib's orthographic
+  `elev`/`azim` camera (no `roll`) this is unavoidable for *any* angle, since
+  the "right" screen direction is by construction always perpendicular to the
+  axis the camera rotates about, so whichever PC is mapped to that axis can
+  never pick up a horizontal screen component. Searching harder cannot route
+  around this; it is a structural property of that camera, not a tuning
+  problem. `_fixed_pc_rotation` sidesteps it by applying a hand-rolled 3x3
+  rotation directly to the data in numpy — two small fixed rotations,
+  `_ROTATE_ABOUT_PC2_DEG` about the PC2 axis then `_ROTATE_ABOUT_PC1_DEG` about
+  the (now tilted) PC1 axis — starting from the pose that looks straight down
+  PC3 (PC1 right, PC2 up). Rotating about PC1 can never change a vector's own
+  PC1-component, and PC2 is the first rotation's own axis so it is left
+  completely untouched, which is why PC2 ends up exactly vertical and PC1 only
+  tilts slightly, while PC3 (previously the degenerate view axis) picks up a
+  genuine diagonal with real extent in both screen directions. The rotated data
+  is then drawn on a **plain 2D `matplotlib.axes.Axes`** (`ax.plot(path[0],
+  path[1], ...)`, the rotation's third row simply discarded) rather than an
+  `Axes3D` — there is no camera to route the structural limitation above
+  around, so there is nothing for a 3D projection to add. The rotation is fixed
+  and not data-dependent: it is computed once and reused for every region,
+  with no grid search over elevation/azimuth/signs.
+
+  The axis tripod is a 2D overlay on each panel's own axes
+  (`matplotlib.lines.Line2D` + `ax.add_artist`, `ax.text` for the labels, all
+  with `transform=ax.transAxes`), not part of the plotted data and not
+  anchored to the data's origin. Its *direction* is identical in every panel —
+  each PC's projected `(x, y)` direction under the one shared rotation — so
+  direction alone is enough to track a PC across regions. Its *anchor
+  position*, however, is chosen independently per region by
+  `_select_tripod_anchor`: each region's own cube-normalized trajectories
+  (`_cube_normalize_region`) span the full `[0, 1]` range on every PC by
+  construction, so no single shared anchor point is reliably clear of all four
+  regions' data at once, and forcing one would leave a worse compromise for
+  every panel than letting each one settle independently. The search projects
+  that region's own trajectories through the real on-screen transform
+  (`_project_points_to_axes_fraction`, now just `ax.transData` /
+  `ax.transAxes` composed, since the data lives in plain 2D axes), densifies
+  each trajectory first (`_densify_path`, since two adjacent time bins of a
+  sharp curl can be far enough apart in the rotated space that the straight
+  line matplotlib draws between them swings closer to the tripod than either
+  endpoint does), and picks whichever candidate point in a bottom-left-biased
+  search grid maximises the worst-case distance to that data — checked not
+  just at the anchor but along five points per leg and at each label position,
+  since a label sits further out and can clip data the anchor alone reads as
+  clear of. The tripod's lines and PC1/PC2/PC3 labels, like the "Fixation
+  onset" / "Centroid" / "Centroid to origin" legend entries, are drawn in the
+  same near-black ink as the rest of the figure's text (not the lighter muted
+  tone used for de-emphasised reference elements elsewhere), with a thin white
+  halo behind the lines and labels for extra legibility against the
+  trajectories. Each condition's time-averaged centroid is marked with a
+  filled black disc (white edge) and joined to the rotated *origin* (not the
+  tripod anchor) by a dotted line, which is what makes the origin's location,
+  and the offset between conditions, legible without drawing the origin
+  itself; each trajectory's fixation-onset sample is marked with a larger
+  black star (white edge), chosen alongside the centroid disc so the two stay
+  visible, against both the trajectory colors and each other, even where they
+  spatially overlap.
 - **B** (`B_pc_separation_boxplots`) quantifies what A shows by eye: box plots
   of the per-bin absolute difference between each pair of conditions, shown
   **separately for PC1, PC2 and PC3** (not aggregated into one 3D distance) —
